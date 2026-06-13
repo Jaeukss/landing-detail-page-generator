@@ -15,6 +15,7 @@ import {
   logTokenUsage,
   type TokenUsage,
 } from "@/lib/logs/tokenUsageLogger";
+import { PROMPT_VERSIONS } from "@/lib/prompts/promptVersions";
 import { MockGenerationRepository } from "@/lib/repositories/MockGenerationRepository";
 import { DetailPageSchema, type DetailPageJSON } from "@/lib/schemas/detailPage.schema";
 import {
@@ -81,10 +82,21 @@ export async function POST(request: Request) {
       readProviderTokenUsage(provider) ??
         createUnknownTokenUsage(providerName, model),
     );
+    const promptVersion = buildPromptVersion(input.pageType);
+    const inputSnapshot = sanitizeGenerateInput(input);
+    const outputJson = { landing, detail };
+    const validationErrors: string[] = [];
     const record = await generationRepository.save({
       pageType: input.pageType,
+      provider: providerName,
+      model,
+      promptVersion,
+      inputSnapshot,
+      imageAnalysis,
+      outputJson,
       landing,
       detail,
+      validationErrors,
       warnings,
       tokenUsage,
     });
@@ -94,8 +106,13 @@ export async function POST(request: Request) {
       pageType: input.pageType,
       provider: providerName,
       model,
+      promptVersion,
+      inputSnapshot,
+      imageAnalysis,
+      outputJson,
       landing,
       detail,
+      validationErrors,
       warnings,
       tokenUsage,
       createdAt: record.createdAt,
@@ -180,6 +197,33 @@ function collectWarnings(
   ];
 
   return Array.from(new Set(warnings));
+}
+
+function buildPromptVersion(pageType: GeneratePageRequest["pageType"]): string {
+  const versions: string[] = [PROMPT_VERSIONS.imageAnalysis];
+
+  if (pageType === "landing" || pageType === "both") {
+    versions.push(PROMPT_VERSIONS.landingPage);
+  }
+
+  if (pageType === "detail" || pageType === "both") {
+    versions.push(PROMPT_VERSIONS.detailPage);
+  }
+
+  return versions.join("+");
+}
+
+function sanitizeGenerateInput(input: GeneratePageRequest): unknown {
+  return {
+    ...input,
+    images: input.images.map(({ dataUrl, url, ...image }) => ({
+      ...image,
+      hasDataUrl: Boolean(dataUrl),
+      dataUrlLength: dataUrl?.length ?? 0,
+      hasUrl: Boolean(url),
+      url: url ? "[provided]" : undefined,
+    })),
+  };
 }
 
 function formatClaimWarning(warning: ReturnType<typeof validateClaims>[number]): string {
